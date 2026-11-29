@@ -9,6 +9,7 @@ import {
   isManagedSettingPath,
   type ManagedPolicySummary,
 } from "@t3tools/contracts/managedPolicy";
+import { isOhMyPiCommand, OH_MY_PI_NAME } from "@t3tools/contracts/ohMyPi";
 import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
@@ -372,10 +373,14 @@ export function deriveProviderInstanceRows(
 export function providerInstanceName(instance: ProviderInstanceConfig): string {
   return (
     instance.displayName?.trim() ||
-    providerClients.get(instance.driver)?.label ||
+    (isLocalOhMyPi(instance) ? OH_MY_PI_NAME : providerClients.get(instance.driver)?.label) ||
     String(instance.driver)
   );
 }
+
+export const isLocalOhMyPi = ({ config }: Pick<ProviderInstanceConfig, "config">): boolean =>
+  readProviderConfigText(config, "source") === "local" &&
+  isOhMyPiCommand(readProviderConfigText(config, "commandPath"));
 
 export function readProviderConfigText(config: unknown, key: string): string | null {
   if (config === null || typeof config !== "object") return null;

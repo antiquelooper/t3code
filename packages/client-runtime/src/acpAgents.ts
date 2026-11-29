@@ -7,6 +7,7 @@ import {
   resolveOfficialAcpRegistryIconUrl,
 } from "@t3tools/contracts/acpRegistry";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isOhMyPiCommand, OH_MY_PI_AGENT_ID } from "@t3tools/contracts/ohMyPi";
 import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -35,8 +36,10 @@ export const isConfiguredAcpRegistryAgent = (
   Object.values(instances).some(
     ({ driver, config }) =>
       driver === ACP_REGISTRY_DRIVER &&
-      readProviderConfigText(config, "source") !== "local" &&
-      readProviderConfigText(config, "agentId") === agentId,
+      (readProviderConfigText(config, "source") === "local"
+        ? agentId === OH_MY_PI_AGENT_ID &&
+          isOhMyPiCommand(readProviderConfigText(config, "commandPath"))
+        : readProviderConfigText(config, "agentId") === agentId),
   );
 
 export function acpRegistryAgentConfig(

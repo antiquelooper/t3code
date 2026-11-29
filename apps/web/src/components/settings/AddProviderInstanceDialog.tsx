@@ -22,6 +22,7 @@ import type { AcpRegistrySearchAgent } from "@t3tools/contracts/acpRegistry";
 import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
+import { OH_MY_PI_LOCAL_CONFIG, OH_MY_PI_NAME } from "@t3tools/contracts/ohMyPi";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
@@ -88,7 +89,7 @@ const ACP_ID_ADVANCED_FORM = pickAcpFields("commandPath", "authMethodId");
 type Choice =
   | { readonly kind: "provider"; readonly driver: ProviderDriverKind }
   | { readonly kind: "agent"; readonly agent: AcpRegistrySearchAgent }
-  | { readonly kind: "command" }
+  | { readonly kind: "command"; readonly ohMyPi?: true }
   | { readonly kind: "agentId" };
 
 const choiceKey = (choice: Choice): string =>
@@ -96,7 +97,9 @@ const choiceKey = (choice: Choice): string =>
     ? choice.driver
     : choice.kind === "agent"
       ? `agent:${choice.agent.id}`
-      : choice.kind;
+      : choice.kind === "command" && choice.ohMyPi
+        ? "ohMyPi"
+        : choice.kind;
 
 interface Draft {
   /** Null while the name is the suggested one. */
@@ -116,7 +119,9 @@ const newDraft = (choice: Choice): Draft => ({
     choice.kind === "agent"
       ? acpRegistryAgentConfig(choice.agent)
       : choice.kind === "command"
-        ? { source: "local", commandArgs: [] }
+        ? choice.ohMyPi
+          ? { ...OH_MY_PI_LOCAL_CONFIG }
+          : { source: "local", commandArgs: [] }
         : undefined,
   environment: [],
 });
@@ -364,7 +369,9 @@ export function AddProviderInstanceDialog({
       ? defaultNewProviderName(driver, taken)
       : choice.kind === "agent"
         ? choice.agent.name
-        : "";
+        : choice.kind === "command" && choice.ohMyPi
+          ? OH_MY_PI_NAME
+          : "";
   const label = draft.label ?? suggestedLabel;
   const instanceId = newProviderInstanceId(
     {
@@ -521,7 +528,9 @@ export function AddProviderInstanceDialog({
       : choice.kind === "agent"
         ? choice.agent.name
         : choice.kind === "command"
-          ? gt`Local command`
+          ? choice.ohMyPi
+            ? OH_MY_PI_NAME
+            : gt`Local command`
           : gt`Registry ID`;
   const managedFields = driverLocks && { keys: driverLocks.configKeys, reason: driverLocks.reason };
   const setConfig = (config: Record<string, unknown> | undefined) => updateDraft({ config });
@@ -604,6 +613,7 @@ export function AddProviderInstanceDialog({
                       onPrepared={(agent) => openDetails({ kind: "agent", agent })}
                       onManualConfiguration={() => openDetails({ kind: "agentId" })}
                       onLocalConfiguration={() => openDetails({ kind: "command" })}
+                      onOhMyPi={() => openDetails({ kind: "command", ohMyPi: true })}
                       searchInputRef={searchRef}
                     />
                   ) : null}

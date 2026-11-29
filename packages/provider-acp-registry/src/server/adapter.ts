@@ -18,6 +18,7 @@ import {
   makeCopilotSubagentRouting,
 } from "./copilotAcp.ts";
 import { prefersHttpMcpTransport } from "./mcpTransport.ts";
+import { isOhMyPiCommand } from "@t3tools/contracts/ohMyPi";
 import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
@@ -221,8 +222,7 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
       options.settings.commandPath.split(/[\\/]/).pop() ?? "",
     );
   const isOmp =
-    options.settings.source === "local" &&
-    /^omp(\.exe|\.cmd)?$/i.test(options.settings.commandPath.split(/[\\/]/).pop() ?? "");
+    options.settings.source === "local" && isOhMyPiCommand(options.settings.commandPath);
   const isOpenCode =
     registryAgentId === "opencode" ||
     registryAgentId === "opencode-v2" ||

@@ -34,6 +34,7 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { OH_MY_PI_SEARCH_AGENT, withOhMyPiAgent } from "./OhMyPi";
 
 function errorMessage(error: unknown, m: M): string {
   return error instanceof Error && error.message.trim()
@@ -141,6 +142,8 @@ interface AcpRegistrySearchStepProps {
   readonly onPrepared: (agent: AcpRegistrySearchAgent) => void;
   readonly onManualConfiguration: () => void;
   readonly onLocalConfiguration: () => void;
+  /** Adds the built-in Oh My Pi, a local `omp acp` command. */
+  readonly onOhMyPi: () => void;
   readonly searchInputRef?: Ref<HTMLInputElement>;
 }
 
@@ -151,6 +154,7 @@ export function AcpRegistrySearchStep({
   onPrepared,
   onManualConfiguration,
   onLocalConfiguration,
+  onOhMyPi,
   searchInputRef,
 }: AcpRegistrySearchStepProps) {
   const gt = useGT();
@@ -163,12 +167,15 @@ export function AcpRegistrySearchStep({
   };
 
   const handlePrepare = (agent: AcpRegistrySearchAgent) => {
-    void registry.prepare(agent, onPrepared);
+    if (agent === OH_MY_PI_SEARCH_AGENT) onOhMyPi();
+    else void registry.prepare(agent, onPrepared);
   };
 
-  const results = search.data?.agents.filter((agent) => !isFirstClassAcpAgent(agent)) ?? null;
-  const isInitialSearch = search.isPending && results === null;
-  const isRefreshing = search.isPending && results !== null;
+  const registryResults =
+    search.data?.agents.filter((agent) => !isFirstClassAcpAgent(agent)) ?? null;
+  const results = withOhMyPiAgent(registryResults, query);
+  const isInitialSearch = search.isPending && registryResults === null;
+  const isRefreshing = search.isPending && registryResults !== null;
   const resultCount = results?.length ?? 0;
 
   return (

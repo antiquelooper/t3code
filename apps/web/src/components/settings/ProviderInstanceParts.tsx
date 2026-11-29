@@ -1,5 +1,6 @@
 import { type MessageResolver } from "../../i18n/messages";
 import {
+  isLocalOhMyPi,
   isProviderSwitchFixed,
   managedProviderEnableDenial,
   providerInstanceName,
@@ -16,6 +17,7 @@ import {
   providerVersionState,
 } from "@t3tools/client-runtime/provider-update";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { OH_MY_PI_AGENT_ID } from "@t3tools/contracts/ohMyPi";
 import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveProviderInstanceEnabled } from "@t3tools/contracts/settings";
@@ -86,7 +88,11 @@ export function ProviderTitleIcon({ instance }: { readonly instance: ProviderIns
       displayName={providerInstanceName(instance)}
       accentColor={accentColor}
       acpRegistryAgentId={
-        local ? undefined : (readProviderConfigText(instance.config, "agentId") ?? undefined)
+        isLocalOhMyPi(instance)
+          ? OH_MY_PI_AGENT_ID
+          : local
+            ? undefined
+            : (readProviderConfigText(instance.config, "agentId") ?? undefined)
       }
       acpRegistryIconUrl={
         local
