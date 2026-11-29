@@ -650,4 +650,24 @@ describe("provider icon metadata", () => {
     expect(restoredEntry?.acpRegistryIconUrl).toBe(iconUrl);
     expect(restoredEntry?.enabled).toBe(true);
   });
+
+  it("brands a local omp command as Oh My Pi", () => {
+    const instanceId = ProviderInstanceId.make("local-omp");
+    const driver = ProviderDriverKind.make("acpRegistry");
+    const entries = (commandPath: string) =>
+      applyProviderInstanceSettings(
+        deriveProviderInstanceEntries([provider({ provider: driver, instanceId })]),
+        {
+          providerInstances: {
+            [instanceId]: { driver, enabled: true, config: { source: "local", commandPath } },
+          },
+          projectSettingsOverrides: {},
+        },
+        null,
+      );
+    expect(entries("C:\\Users\\me\\AppData\\Local\\omp\\omp.exe")[0]?.acpRegistryAgentId).toBe(
+      "omp",
+    );
+    expect(entries("dsh")[0]?.acpRegistryAgentId).toBeUndefined();
+  });
 });

@@ -29,6 +29,7 @@ import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { ScrollArea } from "../ui/scroll-area";
 import { isConfiguredAcpRegistryAgent } from "./AddProviderInstanceDialog.logic";
+import { OH_MY_PI_SEARCH_AGENT, withOhMyPiAgent } from "./OhMyPi";
 import { ProviderDriverKind } from "@t3tools/contracts";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { providerClients } from "./providerDriverMeta";
@@ -138,6 +139,8 @@ interface AcpRegistrySearchStepProps {
   readonly onPrepared: (agent: AcpRegistrySearchAgent) => void;
   readonly onManualConfiguration: () => void;
   readonly onLocalConfiguration?: () => void;
+  /** Offers the built-in Oh My Pi, which adds a local `omp acp` command. */
+  readonly onOhMyPi?: () => void;
 }
 
 export function AcpRegistrySearchStep({
@@ -147,6 +150,7 @@ export function AcpRegistrySearchStep({
   onPrepared,
   onManualConfiguration,
   onLocalConfiguration,
+  onOhMyPi,
 }: AcpRegistrySearchStepProps) {
   const gt = useGT();
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
@@ -158,13 +162,15 @@ export function AcpRegistrySearchStep({
   };
 
   const handlePrepare = (agent: AcpRegistrySearchAgent) => {
-    void registry.prepare(agent, onPrepared);
+    if (agent === OH_MY_PI_SEARCH_AGENT) onOhMyPi?.();
+    else void registry.prepare(agent, onPrepared);
   };
 
-  const results =
+  const registryResults =
     search.data?.agents.filter((agent) => !FIRST_CLASS_REGISTRY_AGENT_IDS.has(agent.id)) ?? null;
-  const isInitialSearch = search.isPending && results === null;
-  const isRefreshing = search.isPending && results !== null;
+  const results = onOhMyPi ? withOhMyPiAgent(registryResults, query) : registryResults;
+  const isInitialSearch = search.isPending && registryResults === null;
+  const isRefreshing = search.isPending && registryResults !== null;
   const resultCount = results?.length ?? 0;
 
   return (

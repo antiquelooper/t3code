@@ -50,7 +50,13 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Switch } from "../ui/switch";
 import { ManagedControl, ManagedNotice } from "../ManagedPolicy";
 import { managedInstanceLocks, useManagedPolicy } from "../../state/managedPolicy";
-import { disallowedProviderMessage, isManagedDriverAllowed } from "@t3tools/contracts";
+import {
+  disallowedProviderMessage,
+  isManagedDriverAllowed,
+  isOhMyPiCommand,
+  OH_MY_PI_AGENT_ID,
+  OH_MY_PI_NAME,
+} from "@t3tools/contracts";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type {
   ProviderClientDefinition,
@@ -846,8 +852,12 @@ export function ProviderInstanceCard({
       ? onInstallRecommended
       : onRunUpdate;
   const urlAuthAction = liveProvider?.auth.action;
+  const isLocalOhMyPi =
+    readConfigString(instance.config, "source") === "local" &&
+    isOhMyPiCommand(readConfigString(instance.config, "commandPath"));
   const displayName =
-    instance.displayName?.trim() || driverOption?.label || String(instance.driver);
+    instance.displayName?.trim() ||
+    (isLocalOhMyPi ? OH_MY_PI_NAME : driverOption?.label || String(instance.driver));
   const accentColor = normalizeProviderAccentColor(instance.accentColor);
   const managedPolicy = useManagedPolicy(environmentId);
   const instanceLocks = managedInstanceLocks(managedPolicy, instance.driver, m);
@@ -980,9 +990,11 @@ export function ProviderInstanceCard({
       displayName={displayName}
       accentColor={accentColor}
       acpRegistryAgentId={
-        readConfigString(instance.config, "source") === "local"
-          ? undefined
-          : (readConfigString(instance.config, "agentId") ?? undefined)
+        isLocalOhMyPi
+          ? OH_MY_PI_AGENT_ID
+          : readConfigString(instance.config, "source") === "local"
+            ? undefined
+            : (readConfigString(instance.config, "agentId") ?? undefined)
       }
       acpRegistryIconUrl={
         readConfigString(instance.config, "source") === "local"

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   getProviderIdentityDraft,
+  isConfiguredAcpRegistryAgent,
   resolveAcpRegistryWizardNavigation,
   resolveWizardNavigation,
   updateProviderIdentityDraft,
@@ -69,5 +70,16 @@ describe("ACP Registry wizard", () => {
       label: "Gemini CLI",
       instanceIdOverride: "acpRegistry_gemini_cli",
     });
+  });
+});
+
+describe("isConfiguredAcpRegistryAgent", () => {
+  it("counts a local omp command as the built-in Oh My Pi, and no other local command", () => {
+    const local = (commandPath: string) => ({
+      acp: { driver: "acpRegistry", config: { source: "local", commandPath } },
+    });
+    expect(isConfiguredAcpRegistryAgent(local("C:\\bin\\omp.exe"), "omp")).toBe(true);
+    expect(isConfiguredAcpRegistryAgent(local("dsh"), "omp")).toBe(false);
+    expect(isConfiguredAcpRegistryAgent(local("omp"), "devin")).toBe(false);
   });
 });
