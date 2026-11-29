@@ -1,3 +1,4 @@
+import { isOhMyPiCommand, OH_MY_PI_AGENT_ID } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
 export type WizardNavigation =
@@ -65,7 +66,10 @@ export function isConfiguredAcpRegistryAgent(
       return false;
     }
     const config = instance.config as Record<string, unknown>;
-    return config.source !== "local" && config.agentId === agentId;
+    if (config.source === "local") {
+      return agentId === OH_MY_PI_AGENT_ID && isOhMyPiCommand(config.commandPath);
+    }
+    return config.agentId === agentId;
   });
 }
 
