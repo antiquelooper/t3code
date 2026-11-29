@@ -1,0 +1,321 @@
+name: Fork release
+
+# Builds the Windows x64 desktop installer from `custom` and publishes it to the
+# PRIVATE releases repo (antiquelooper/t3code-releases) the packaged app
+# auto-updates from. Runs on a push to `custom` (fork-sync.yml's rebase push
+# included) unless it only touches workflow files, and on demand.
+#
+# Topology (release.yml / release-desktop.yml for the one target, minus signing,
+# Clerk/relay config, Blacksmith and the macOS/Linux/arm64 targets):
+#   build    Ubuntu: JS bundle, Linux CLI archive (the Windows app embeds it as
+#            its WSL runtime), resource monitor cross-built with cargo-xwin, and
+#            the NSIS installer cross-built from Linux, as upstream does.
+#   verify   Windows: loads the packaged natives and runs the resource monitor.
+#   publish  the release in the releases repo.
+# Packaging on a Windows host instead does not work unmodified: electron-builder's
+# afterPack then runs the server and writes ~40 compile-cache files, and the
+# packaged-payload check (WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 80) rejects 107.
+# Upstream's Linux-built Windows packages never produce them.
+#
+# VERSION: <upstream base>-latest.<UTC build time>, e.g. 0.1.14-latest.202611291530
+#   - Strictly increasing for electron-updater. Within one upstream base the
+#     timestamp orders the fork-only rebuilds; across bases the leading X.Y.Z
+#     does (a prerelease of 0.1.15 still outranks every 0.1.14-latest.*), so a
+#     new upstream stable always supersedes the old base's builds. The stamp is
+#     stateless: no counter that a renamed or recreated file would reset.
+#   - Not a nightly/preview version (-nightly.|-preview.<date>.<n>), so the app
+#     stays on the Stable track, resolveDesktopUpdateChannel() yields "latest",
+#     and the publish config (isDesktopPreviewVersion) is kept.
+#   - The prerelease identifier is "latest" so the update channel is "latest"
+#     under every rule: electron-builder takes it from the version's first
+#     prerelease identifier for some providers, and the app asks electron-updater
+#     for "latest" (DesktopUpdates.ts). The manifest is latest.yml.
+#   - The release in the releases repo is a normal, non-prerelease "latest"
+#     release: electron-updater's Stable lookup (GET /releases/latest) never
+#     returns a GitHub prerelease, whatever the semver says.
+#   - Tag v<version>, matching the version.
+#
+# PUBLIC RELEASES: the app reads antiquelooper/t3code-releases anonymously, like
+# the official app reads pingdotgg/t3code; no token is built into the app.
+# Uploading uses SYNC_TOKEN.
+
+on:
+  push:
+    branches: [custom]
+    paths-ignore:
+      - ".github/workflows/**"
+  workflow_dispatch:
+
+# A queued build waits for the running one; a still newer push replaces it.
+concurrency:
+  group: fork-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  RELEASES_REPO: antiquelooper/t3code-releases
+
+jobs:
+  build:
+    name: Build installer
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      base: ${{ steps.version.outputs.base }}
+    env:
+      # Builds outside pingdotgg/t3code report "dev" telemetry, as upstream does.
+      T3CODE_TELEMETRY_CHANNEL: dev
+      # electron-builder's publish config (and so app-update.yml) points the
+      # packaged app at the releases repo. Unset, it would fall back to
+      # GITHUB_REPOSITORY, the source repo, which holds no releases.
+      T3CODE_DESKTOP_UPDATE_REPOSITORY: antiquelooper/t3code-releases
+      # Clerk and relay values (T3 Connect) are left unset: the build supports
+      # that and ships with the cloud features off. Signing secrets are not
+      # passed either, so the installer is unsigned.
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Resolve version
+        id: version
+        run: |
+          set -euo pipefail
+          base="$(bash .github/scripts/fork-base.sh)"
+          version="${base#v}-latest.$(date -u +%Y%m%d%H%M)"
+          echo "Upstream base $base, release version $version"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+
+      - name: Align package versions to release version
+        run: node scripts/update-release-package-versions.ts "${{ steps.version.outputs.version }}"
+
+      # JS bundle: server, web client, Electron main (release.yml's build_bundle).
+      - name: Build JS bundle
+        run: vp run build:desktop:bundle
+
+      # The CLI archive (Linux binary) and the Windows desktop each bundle their
+      # own build of the same resource monitor. ubuntu-latest ships Rust.
+      - name: Build resource monitors
+        run: |
+          set -euo pipefail
+          rustup target add x86_64-pc-windows-msvc
+          cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-unknown-linux-gnu
+
+      - name: Install cargo-xwin
+        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: cargo-xwin@0.23.1
+
+      - name: Cross-build the Windows resource monitor
+        run: cargo xwin build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-pc-windows-msvc
+
+      # The desktop build applies the same branding to the Windows bundle.
+      - name: Apply web client branding
+        run: node scripts/apply-web-brand-assets.ts production apps/server/dist/client
+
+      - name: Build CLI single-executable
+        run: node apps/server/scripts/cli.ts build-exe --verbose
+
+      - name: Stage resource monitor for the CLI archive
+        run: |
+          set -euo pipefail
+          target_dir="$RUNNER_TEMP/cli-resource-monitor/linux-x64"
+          mkdir -p "$target_dir"
+          cp native/resource-monitor/target/x86_64-unknown-linux-gnu/release/t3-resource-monitor "$target_dir/"
+
+      # The Linux archive ships libatomic.so.1 and points t3's RUNPATH at it.
+      - name: Install patchelf
+        run: command -v patchelf || { sudo apt-get update && sudo apt-get install -y patchelf; }
+
+      - name: Build CLI archive
+        run: |
+          node scripts/build-cli-archive.ts \
+            --platform linux \
+            --arch x64 \
+            --version "${{ steps.version.outputs.version }}" \
+            --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor" \
+            --output-dir release-cli
+
+      - name: Smoke-test CLI archive
+        run: node scripts/smoke-cli-archive.ts --archive release-cli/* --expect-version "${{ steps.version.outputs.version }}"
+
+      # --keep-stage leaves the unpacked app for the checks and the verify job.
+      - name: Build desktop artifact
+        run: |
+          T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR=true vp run dist:desktop:artifact \
+            --platform win \
+            --target nsis \
+            --arch x64 \
+            --build-version "${{ steps.version.outputs.version }}" \
+            --skip-build \
+            --keep-stage \
+            --verbose \
+            --wsl-runtime "$GITHUB_WORKSPACE/release-cli/t3-${{ steps.version.outputs.version }}-linux-x64.tar.gz"
+
+      # An installer that cannot update itself replaces a working app through
+      # auto-update and can only be fixed by hand.
+      - name: Check the packaged app and its feed
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          unpacked="$(ls -d "${TMPDIR:-/tmp}"/t3code-desktop-win-stage-*/app/dist/win-unpacked)"
+          cat "$unpacked/resources/app-update.yml"
+          for line in 'provider: github' 'owner: antiquelooper' 'repo: t3code-releases'; do
+            grep -qx "$line" "$unpacked/resources/app-update.yml" || { echo "::error::app-update.yml lacks '$line'"; exit 1; }
+          done
+          grep -qx "version: $VERSION" release/latest.yml || { echo "::error::release/latest.yml is not for $VERSION"; exit 1; }
+          ls "release/T3-Code-$VERSION-x64.exe" "release/T3-Code-$VERSION-x64.exe.blockmap"
+
+      # The verify job has no checkout or install: it runs these bundled scripts.
+      - name: Stage verification inputs
+        run: |
+          set -euo pipefail
+          mkdir -p verify
+          unpacked="$(ls -d "${TMPDIR:-/tmp}"/t3code-desktop-win-stage-*/app/dist/win-unpacked)"
+          tar -C "$(dirname "$unpacked")" -cf verify/unpacked.tar "$(basename "$unpacked")"
+          banner="import{createRequire as __cr}from'node:module';const require=__cr(import.meta.url);"
+          # build-desktop-artifact.ts's own import.meta.main guard must not run
+          # its CLI inside the verify bundle.
+          scripts/node_modules/.bin/esbuild scripts/verify-windows-desktop-artifact.ts --bundle --platform=node --format=esm \
+            --target=node24 --define:import.meta.main=false --banner:js="$banner" \
+            --outfile=verify/verify-windows-desktop-artifact.mjs
+
+      - name: Upload verification inputs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verify-win-x64
+          path: verify/*
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 1
+
+      # Same asset selection as release.yml for a Windows stable release: the
+      # installer, its blockmap and the channel manifest. Single arch, so the
+      # per-arch manifest merge is not needed.
+      - name: Collect release assets
+        run: |
+          set -euo pipefail
+          mkdir release-publish
+          cp release/*.exe release/*.exe.blockmap release/latest.yml release-publish/
+          ls -l release-publish
+
+      - name: Upload release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-win-x64
+          path: release-publish/*
+          if-no-files-found: error
+          # The installer is already compressed.
+          compression-level: 0
+
+  # What the Linux build could not run: the packaged natives and the
+  # cross-compiled resource monitor, on Windows. Pinned to the image upstream
+  # verifies on.
+  verify:
+    name: Verify on Windows
+    needs: [build]
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - name: Download verification inputs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: verify-win-x64
+          path: verify
+
+      - name: Verify packaged natives
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -C verify -xf verify/unpacked.tar
+          node verify/verify-windows-desktop-artifact.mjs \
+            --app-dir "$(cygpath -w "$PWD/verify/win-unpacked")" \
+            --arch x64 --build-version "${{ needs.build.outputs.version }}" --verbose
+
+      # cargo-xwin links this binary on Linux, and nothing else runs it before users do.
+      - name: Smoke-test resource monitor
+        shell: bash
+        env:
+          MONITOR: verify/win-unpacked/resources/resource-monitor/t3-resource-monitor.exe
+          EXPECTED_ARCH: x86_64
+        run: |
+          node --input-type=module <<'EOF'
+          import { spawn } from "node:child_process";
+          const monitor = spawn(process.env.MONITOR, { stdio: ["pipe", "pipe", "inherit"] });
+          monitor.stdout.setEncoding("utf8");
+          let output = "";
+          const exited = new Promise((resolve) => monitor.on("close", resolve));
+          const hello = await new Promise((resolve, reject) => {
+            monitor.on("error", reject);
+            monitor.on("close", () => reject(new Error(`Resource monitor exited before hello: ${output}`)));
+            monitor.stdout.on("data", (chunk) => {
+              output += chunk;
+              const end = output.indexOf("\n");
+              if (end !== -1) resolve(JSON.parse(output.slice(0, end)));
+            });
+          });
+          if (hello.type !== "hello" || hello.arch !== process.env.EXPECTED_ARCH) {
+            throw new Error(`Unexpected hello: ${JSON.stringify(hello)}`);
+          }
+          const send = (message) => monitor.stdin.write(`${JSON.stringify({ version: hello.version, ...message })}\n`);
+          send({ type: "configure", rootPid: process.pid, sampleIntervalMs: 1000 });
+          send({ type: "sampleNow", requestId: "verify" });
+          monitor.stdin.end();
+          const exitCode = await exited;
+          const sample = output
+            .split("\n")
+            .filter((line) => line.trim())
+            .map((line) => JSON.parse(line))
+            .find((message) => message.requestId === "verify");
+          if (exitCode !== 0 || sample?.type !== "snapshot" || !sample.processes.some((p) => p.pid === process.pid)) {
+            throw new Error(`Resource monitor exited ${exitCode} with: ${output}`);
+          }
+          console.log(`Resource monitor sampled ${sample.scannedProcessCount} processes.`);
+          EOF
+
+  publish:
+    name: Publish release
+    needs: [build, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      BASE: ${{ needs.build.outputs.base }}
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-win-x64
+          path: release-assets
+
+      # The release stays a draft until every asset is attached, so electron-updater
+      # never sees a release without its installer. A rerun of the same version
+      # replaces its release.
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          gh release delete "$tag" --repo "$RELEASES_REPO" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$tag" release-assets/* \
+            --repo "$RELEASES_REPO" \
+            --draft \
+            --title "T3 Code $VERSION" \
+            --notes "Fork build of upstream \`$BASE\` from \`$GITHUB_SHA\`."
+          gh release edit "$tag" --repo "$RELEASES_REPO" --draft=false --latest
