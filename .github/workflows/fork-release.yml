@@ -1,9 +1,10 @@
 name: Fork release
 
-# Builds the Windows x64 desktop installer from `custom` and publishes it to the
-# PRIVATE releases repo (antiquelooper/t3code-releases) the packaged app
-# auto-updates from. Runs on a push to `custom` (fork-sync.yml's rebase push
-# included) unless it only touches workflow files, and on demand.
+# Builds the Windows x64 desktop installer from `custom` and publishes it as a
+# release of this repository, which the packaged app auto-updates from
+# (electron-builder's publish config falls back to GITHUB_REPOSITORY). Runs on a
+# push to `custom` (fork-sync.yml's rebase push included) unless it only touches
+# workflow files, and on demand.
 #
 # Topology (release.yml / release-desktop.yml for the one target, minus signing,
 # Clerk/relay config, Blacksmith and the macOS/Linux/arm64 targets):
@@ -11,7 +12,7 @@ name: Fork release
 #            its WSL runtime), resource monitor cross-built with cargo-xwin, and
 #            the NSIS installer cross-built from Linux, as upstream does.
 #   verify   Windows: loads the packaged natives and runs the resource monitor.
-#   publish  the release in the releases repo.
+#   publish  the GitHub release in this repository.
 # Packaging on a Windows host instead does not work unmodified: electron-builder's
 # afterPack then runs the server and writes ~40 compile-cache files, and the
 # packaged-payload check (WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 80) rejects 107.
@@ -30,14 +31,14 @@ name: Fork release
 #     under every rule: electron-builder takes it from the version's first
 #     prerelease identifier for some providers, and the app asks electron-updater
 #     for "latest" (DesktopUpdates.ts). The manifest is latest.yml.
-#   - The release in the releases repo is a normal, non-prerelease "latest"
+#   - The GitHub release is a normal, non-prerelease "latest"
 #     release: electron-updater's Stable lookup (GET /releases/latest) never
 #     returns a GitHub prerelease, whatever the semver says.
-#   - Tag v<version>, matching the version.
+#   - Tag v<version> on the built commit. fork-base.sh ignores these tags (it
+#     only matches plain vX.Y.Z), so they never pass for an upstream base.
 #
-# PUBLIC RELEASES: the app reads antiquelooper/t3code-releases anonymously, like
-# the official app reads pingdotgg/t3code; no token is built into the app.
-# Uploading uses SYNC_TOKEN.
+# The app reads the releases anonymously, like the official app reads
+# pingdotgg/t3code; no token is built into the app. Uploading uses SYNC_TOKEN.
 
 on:
   push:
@@ -55,7 +56,7 @@ permissions:
   contents: read
 
 env:
-  RELEASES_REPO: antiquelooper/t3code-releases
+  RELEASES_REPO: ${{ github.repository }}
 
 jobs:
   build:
@@ -68,10 +69,6 @@ jobs:
     env:
       # Builds outside pingdotgg/t3code report "dev" telemetry, as upstream does.
       T3CODE_TELEMETRY_CHANNEL: dev
-      # electron-builder's publish config (and so app-update.yml) points the
-      # packaged app at the releases repo. Unset, it would fall back to
-      # GITHUB_REPOSITORY, the source repo, which holds no releases.
-      T3CODE_DESKTOP_UPDATE_REPOSITORY: antiquelooper/t3code-releases
       # Clerk and relay values (T3 Connect) are left unset: the build supports
       # that and ships with the cloud features off. Signing secrets are not
       # passed either, so the installer is unsigned.
@@ -175,7 +172,7 @@ jobs:
           set -euo pipefail
           unpacked="$(ls -d "${TMPDIR:-/tmp}"/t3code-desktop-win-stage-*/app/dist/win-unpacked)"
           cat "$unpacked/resources/app-update.yml"
-          for line in 'provider: github' 'owner: antiquelooper' 'repo: t3code-releases'; do
+          for line in 'provider: github' "owner: ${GITHUB_REPOSITORY%/*}" "repo: ${GITHUB_REPOSITORY#*/}"; do
             grep -qx "$line" "$unpacked/resources/app-update.yml" || { echo "::error::app-update.yml lacks '$line'"; exit 1; }
           done
           grep -qx "version: $VERSION" release/latest.yml || { echo "::error::release/latest.yml is not for $VERSION"; exit 1; }
@@ -315,6 +312,7 @@ jobs:
           gh release delete "$tag" --repo "$RELEASES_REPO" --yes --cleanup-tag 2>/dev/null || true
           gh release create "$tag" release-assets/* \
             --repo "$RELEASES_REPO" \
+            --target "$GITHUB_SHA" \
             --draft \
             --title "T3 Code $VERSION" \
             --notes "Fork build of upstream \`$BASE\` from \`$GITHUB_SHA\`."
