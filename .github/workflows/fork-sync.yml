@@ -1,0 +1,148 @@
+name: Fork sync
+
+# `custom` is "upstream stable tag + this fork's own commits". Every 6 hours (or
+# on demand) this moves it onto upstream's newest STABLE release (GitHub's
+# "latest" release of pingdotgg/t3code; nightlies and previews are never
+# followed):
+#
+#   1. base = nearest upstream stable tag in custom's history (fork-base.sh)
+#   2. newer stable tag exists -> `git rebase --onto <new tag> <base> custom`
+#   3. conflict -> abort, open/refresh an issue naming the files, fail the job
+#   4. otherwise push custom with SYNC_TOKEN. The PAT matters twice: upstream
+#      changes .github/workflows (GITHUB_TOKEN may not push those), and a PAT
+#      push, unlike a GITHUB_TOKEN one, triggers fork-release.yml's `push` event,
+#      which builds and publishes the new release.
+#   5. disable every workflow except fork-*.yml, on every run. Rebasing brings
+#      upstream's workflows along. None runs on a push to `custom` (they filter
+#      on `main` or `v*` tags), but the scheduled ones (release.yml,
+#      mobile-android-apk, pr-limits, stale-needs-more-info, ...) fire from the
+#      default branch. Until disabled, they cost a few Linux minutes a day (the
+#      first two skip themselves outside pingdotgg/t3code, the others do not).
+#      A new workflow file may register late, hence the second pass.
+#
+# Scheduled workflows run from the default branch, so `custom` must be the
+# repository's default branch.
+
+on:
+  schedule:
+    # Avoid minute zero, when GitHub scheduled jobs are busiest.
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # Disabling upstream's workflows.
+  actions: write
+  issues: write
+
+concurrency:
+  group: fork-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync with upstream
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      UPSTREAM_REPO: pingdotgg/t3code
+    steps:
+      # Same sparse checkout as upstream's own jobs: the orphaned gitlinks under
+      # .repos break checkout's credential cleanup (`git submodule foreach`).
+      # The token stays configured so the rebase can be pushed.
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: custom
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_TOKEN }}
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Rebase custom onto the newest upstream stable release
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "fork-sync"
+          git config user.email "fork-sync@users.noreply.github.com"
+
+          base="$(bash .github/scripts/fork-base.sh)"
+          latest="$(gh api "repos/$UPSTREAM_REPO/releases/latest" --jq .tag_name)"
+          if [[ ! "$latest" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Upstream's latest release '$latest' is not a stable vX.Y.Z tag."
+            exit 1
+          fi
+          echo "custom is based on $base; upstream's latest stable release is $latest."
+
+          if [[ "$latest" == "$base" || "$(printf '%s\n%s\n' "$base" "$latest" | sort -V | tail -n 1)" != "$latest" ]]; then
+            echo "Up to date."
+            exit 0
+          fi
+
+          # The fork-base.sh fetch brought in $latest with the other stable tags.
+          old_head="$(git rev-parse HEAD)"
+          if ! git rebase --onto "$latest" "$base" custom; then
+            conflicts="$(git diff --name-only --diff-filter=U)"
+            stopped="$(git log -1 --format='%h %s' REBASE_HEAD)"
+            git rebase --abort
+
+            {
+              echo "Rebasing \`custom\` from \`$base\` onto upstream's \`$latest\` stopped on a conflict."
+              echo
+              echo "Fork commit that did not apply: \`$stopped\`"
+              echo
+              echo "Conflicting files:"
+              echo
+              while read -r file; do echo "- \`$file\`"; done <<< "$conflicts"
+              echo
+              echo "\`custom\` is untouched and keeps running on \`$base\`. Rebase it by hand, e.g."
+              echo
+              echo '```sh'
+              echo "git fetch upstream tag $latest"
+              echo "git rebase --onto $latest $base custom"
+              echo "git push --force-with-lease origin custom"
+              echo '```'
+              echo
+              echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            } > "$RUNNER_TEMP/conflict.md"
+
+            title="Fork sync conflict: rebase onto $latest"
+            existing="$(gh issue list --state open --search '"Fork sync conflict" in:title' --json number --jq '.[0].number // empty')"
+            if [[ -n "$existing" ]]; then
+              gh issue edit "$existing" --title "$title" --body-file "$RUNNER_TEMP/conflict.md"
+            else
+              gh issue create --title "$title" --body-file "$RUNNER_TEMP/conflict.md"
+            fi
+            echo "::error::Rebase onto $latest conflicts: $(echo "$conflicts" | tr '\n' ' ')"
+            exit 1
+          fi
+
+          # The lease makes a fork commit pushed since the checkout fail this
+          # run instead of being overwritten; the next scheduled run retries.
+          git push --force-with-lease="custom:$old_head" origin custom
+          echo "custom now sits on $latest." | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Disable upstream workflows
+        shell: bash
+        run: |
+          set -euo pipefail
+          disable_upstream() {
+            gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows" --jq '
+              .workflows[]
+              | select(.state == "active")
+              | select(.path | startswith(".github/workflows/"))
+              | select(.path | startswith(".github/workflows/fork-") | not)
+              | "\(.id) \(.path)"' |
+              while read -r id path; do
+                echo "Disabling $path"
+                gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$id/disable"
+              done
+          }
+          disable_upstream
+          # New workflow files can take a moment to be registered after a push.
+          sleep 30
+          disable_upstream
