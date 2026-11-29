@@ -1,5 +1,7 @@
 import {
+  isOhMyPiCommand,
   officialAcpRegistryIconUrlForAgentId,
+  OH_MY_PI_NAME,
   ProviderDriverKind,
   resolveOfficialAcpRegistryIconUrl,
   type AcpRegistryOperationError,
@@ -625,12 +627,18 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
   defaultConfig: () => decodeSettings({}),
   create: Effect.fn("AcpRegistryDriver.create")(function* ({
     instanceId,
-    displayName,
+    displayName: configuredDisplayName,
     accentColor,
     environment,
     enabled,
     config,
   }) {
+    // A local `omp` command is Oh My Pi unless the user named the instance.
+    const displayName =
+      configuredDisplayName ??
+      (config.source === "local" && isOhMyPiCommand(config.commandPath)
+        ? OH_MY_PI_NAME
+        : undefined);
     const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
     const runtimeCoordinator = yield* Effect.serviceOption(
       AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
