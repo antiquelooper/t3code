@@ -5,14 +5,6 @@ import {
   type AcpRegistrySearchAgent,
 } from "@t3tools/contracts";
 
-import type { Icon } from "../Icons";
-
-export const OhMyPiIcon: Icon = (props) => (
-  <svg viewBox="0 0 16 16" fill="currentColor" {...props}>
-    <path d="M2 3h12v2H10v9H8V5H7v7H5V5H2z" />
-  </svg>
-);
-
 /** Built-in entry for Add provider. It adds a local `omp acp` command, not a registry download. */
 export const OH_MY_PI_SEARCH_AGENT: AcpRegistrySearchAgent = {
   id: OH_MY_PI_AGENT_ID,
