@@ -549,6 +549,23 @@ export const MacAccessibilityIcon: Icon = (props) => {
   );
 };
 
+/** Oh My Pi mark from oh-my-pi `packages/collab-web/public/favicon.svg` (MIT), without its dark tile. */
+export const OhMyPiIcon: Icon = (props) => {
+  const gradientId = `${useId()}-omp-gradient`;
+  return (
+    <svg viewBox="12 14 40 44" {...props}>
+      <defs>
+        <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#ed4abf" />
+          <stop offset=".5" stopColor="#9b4dff" />
+          <stop offset="1" stopColor="#5ad8e6" />
+        </linearGradient>
+      </defs>
+      <path fill={`url(#${gradientId})`} d="M14 16h36v8H40v32h-8V24h-6v22h-8V24h-4z" />
+    </svg>
+  );
+};
+
 export const OnePasswordIcon: Icon = (props) => (
   <svg {...props} viewBox="0 0 24 24" fill="none">
     <path
