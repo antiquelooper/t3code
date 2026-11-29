@@ -13,6 +13,7 @@ import {
   AntigravityIcon,
   ClaudeAI,
   Icon,
+  OhMyPiIcon,
   OllamaIcon,
   OpenAI,
   OpenRouterIcon,
@@ -26,7 +27,6 @@ import {
   officialAcpRegistryIconUrlForAgentId,
   resolveOfficialAcpRegistryIconUrl,
 } from "../settings/AcpRegistryIcon";
-import { OhMyPiIcon } from "../settings/OhMyPi";
 
 const PROVIDER_ICON_BY_PROVIDER: Partial<Record<ProviderDriverKind, Icon>> = {
   [ProviderDriverKind.make("codex")]: OpenAI,
