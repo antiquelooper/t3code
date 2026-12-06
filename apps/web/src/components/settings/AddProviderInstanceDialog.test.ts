@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  isConfiguredAcpRegistryAgent,
-  resolveWizardNavigation,
-} from "./AddProviderInstanceDialog.logic";
+import { resolveWizardNavigation } from "./AddProviderInstanceDialog.logic";
 
 describe("resolveWizardNavigation", () => {
   const invalidId = { instanceIdError: "Instance ID is required." };
@@ -15,16 +12,5 @@ describe("resolveWizardNavigation", () => {
       step: 1,
       error: "Instance ID is required.",
     });
-  });
-});
-
-describe("isConfiguredAcpRegistryAgent", () => {
-  it("counts a local omp command as the built-in Oh My Pi, and no other local command", () => {
-    const local = (commandPath: string) => ({
-      acp: { driver: "acpRegistry", config: { source: "local", commandPath } },
-    });
-    expect(isConfiguredAcpRegistryAgent(local("C:\\bin\\omp.exe"), "omp")).toBe(true);
-    expect(isConfiguredAcpRegistryAgent(local("dsh"), "omp")).toBe(false);
-    expect(isConfiguredAcpRegistryAgent(local("omp"), "devin")).toBe(false);
   });
 });

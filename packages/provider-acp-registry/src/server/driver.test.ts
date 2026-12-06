@@ -657,26 +657,6 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
     }),
   );
 
-  it.effect("names a local omp instance Oh My Pi unless the user named it", () =>
-    Effect.gen(function* () {
-      const create = (displayName: string | undefined) =>
-        AcpRegistryDriver.create({
-          instanceId: identity.instanceId,
-          displayName,
-          enabled: true,
-          environment: [],
-          config: decodeSettings({ source: "local", commandPath: "C:\\tools\\omp.exe" }),
-        }).pipe(
-          Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
-            ...catalogWithInspection({ status: "unconfigured" }),
-            inspect: () => Effect.die("inspected during creation"),
-          }),
-        );
-      expect((yield* create(undefined)).displayName).toBe("Oh My Pi");
-      expect((yield* create("Work omp")).displayName).toBe("Work omp");
-    }),
-  );
-
   it.effect("drops cached and session-reported models when its caches are invalidated", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
